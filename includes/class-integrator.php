@@ -22,6 +22,7 @@ class Integrator {
         add_filter( 'gform_entries_column_filter', [ __CLASS__, 'populate_easycrm_column' ], 10, 4 );
         add_filter( 'gform_entry_list_bulk_actions', [ __CLASS__, 'add_bulk_action' ], 10, 2 );
         add_action( 'gform_entry_list_action', [ __CLASS__, 'handle_bulk_action' ], 10, 3 );
+        add_action( 'admin_init', [ __CLASS__, 'remove_wpshop_integration' ] );
 
         // Add form settings using modern API
         add_filter( 'gform_form_settings_fields', [ __CLASS__, 'add_form_settings_fields' ], 10, 2 );
@@ -29,6 +30,37 @@ class Integrator {
         add_action( 'gform_field_advanced_settings', [ __CLASS__, 'reedcrm_advanced_settings'], 10, 2 );
         //Action to inject supporting script to the form editor page
         add_action( 'gform_editor_js', [ __CLASS__, 'editor_script'] );
+    }
+
+    /**
+     * WPshop ships an older copy of this integration (same column, same "send_dolibarr" bulk action). Its handler
+     * runs first, calls the old easycrm route and ends with a redirection and an exit: the handler of this plugin
+     * never runs and nothing tells the user that the sending failed. Its hooks are removed so that only this plugin
+     * handles the entries.
+     *
+     * The hooks are found by the class of their object: the Eoxia singleton keeps one instance for all its classes,
+     * so GravityForms::g() can build a new object instead of returning the one that registered the hooks.
+     */
+    public static function remove_wpshop_integration() {
+        global $wp_filter;
+
+        if ( ! class_exists( 'wpshop\GravityForms', false ) ) {
+            return;
+        }
+
+        foreach ( [ 'gform_entry_list_columns', 'gform_entries_column_filter', 'gform_entry_list_bulk_actions', 'gform_entry_list_action' ] as $hook ) {
+            if ( empty( $wp_filter[ $hook ] ) ) {
+                continue;
+            }
+
+            foreach ( $wp_filter[ $hook ]->callbacks as $priority => $callbacks ) {
+                foreach ( $callbacks as $callback ) {
+                    if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof \wpshop\GravityForms ) {
+                        remove_filter( $hook, $callback['function'], $priority );
+                    }
+                }
+            }
+        }
     }
 
     /**
