@@ -106,6 +106,10 @@ class Integrator {
 
                 $projectId = gform_get_meta( $entry_id, 'easycrm_project_id' );
 
+                // The API client leaves the reason of a failed call in this transient: cleared before each call so
+                // that an entry never shows the error of the previous one.
+                delete_transient( 'wps_request_error' );
+
                 if ( ! empty( $projectId ) ) {
                     // Update projet existant
                     $result = API_Client::put(
@@ -115,7 +119,9 @@ class Integrator {
 
                     if ( ! $result ) {
                         $error_count++;
-                        $errors[] = "Entrée ID $entry_id : Erreur lors de la mise à jour du projet dans Dolibarr.";
+                        $errors[] = "Entrée ID $entry_id : Erreur lors de la mise à jour du projet $projectId dans Dolibarr. " . self::get_request_error();
+                    } else {
+                        $success_count++;
                     }
                     continue;
                 }
@@ -154,7 +160,7 @@ class Integrator {
 
                 if ( ! $result ) {
                     $error_count++;
-                    $errors[] = "Entrée ID $entry_id : Erreur lors de l'envoi vers Dolibarr.";
+                    $errors[] = "Entrée ID $entry_id : Erreur lors de l'envoi vers Dolibarr. " . self::get_request_error();
                 } else {
                     $success_count++;
                     gform_delete_meta( $entry_id, 'easycrm_project_id' );
@@ -162,18 +168,41 @@ class Integrator {
                 }
             }
 
-            // Redirection avec feedback
-            $redirect_url = add_query_arg(
-                [
-                    'success_count' => $success_count,
-                    'error_count'   => $error_count,
-                    'errors'        => $error_count > 0 ? base64_encode( json_encode( $errors ) ) : '',
-                ],
-                wp_get_referer()
-            );
+            // Gravity Forms runs the bulk actions while it prints the entry list, after the page has started: a
+            // redirection cannot be sent any more and an exit would cut the page. The result is printed where
+            // Gravity Forms prints its own messages instead.
+            self::print_bulk_result( $success_count, $errors );
+        }
+    }
 
-            wp_redirect( $redirect_url );
-            exit;
+    /**
+     * Reason of the last failed call to Dolibarr, as left by the API client.
+     *
+     * @return string
+     */
+    private static function get_request_error() {
+        $error = get_transient( 'wps_request_error' );
+
+        return ! empty( $error ) ? 'Réponse de Dolibarr : ' . $error : 'Réponse de Dolibarr vide ou illisible.';
+    }
+
+    /**
+     * Print the result of the "send to Dolibarr" bulk action above the entry list.
+     *
+     * @param int      $success_count Number of entries sent.
+     * @param string[] $errors        One message per entry that failed.
+     */
+    private static function print_bulk_result( $success_count, $errors ) {
+        if ( $success_count > 0 ) {
+            echo '<div class="alert success"><p>' . esc_html( sprintf( '%d entrée(s) envoyée(s) dans Dolibarr.', $success_count ) ) . '</p></div>';
+        }
+
+        if ( ! empty( $errors ) ) {
+            echo '<div class="alert error"><p>' . esc_html( sprintf( '%d entrée(s) en erreur :', count( $errors ) ) ) . '</p><ul>';
+            foreach ( $errors as $error ) {
+                echo '<li>' . esc_html( $error ) . '</li>';
+            }
+            echo '</ul></div>';
         }
     }
 
